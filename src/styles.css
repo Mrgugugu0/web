@@ -2,10 +2,10 @@
 
 @theme {
   --color-bg: #000000;
-  --color-fg: #f7eef8;
-  --color-muted: #b089b4;
-  --color-primary: #d888dd;
-  --color-line: #3a2a3c;
+  --color-fg: #e7f6ec;
+  --color-muted: #8fb89a;
+  --color-primary: #3ecf78;
+  --color-line: #1c3d2a;
   --font-sans: "Outfit", "WenQuanYi Zen Hei", "Noto Sans SC", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "WenQuanYi Zen Hei Mono", ui-monospace, monospace;
   --radius-card: 0.8rem;

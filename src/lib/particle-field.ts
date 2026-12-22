@@ -17,6 +17,7 @@ export type FieldUniforms = {
 
 const VERT = `
 attribute vec4 aP;
+attribute float aLeaf;
 uniform float uTime;
 uniform float uSub;
 uniform float uBass;
@@ -37,60 +38,87 @@ uniform float uPass;
 
 varying float vAlpha;
 varying float vHot;
+varying float vLeaf;
+varying float vAngle;
+varying float vShade;
 
-void main() {
-  float x0 = aP.x;
-  float thick = aP.y;
-  float layer = aP.z;
-  float seed = aP.w;
-
+vec3 shape(float x, float layer, float seed) {
   float flow = mix(0.32, 2.15, uFlow);
   float tight = mix(0.72, 2.05, uTension);
   float tex = mix(0.2, 1.0, uTexture);
   float t = uTime;
-
-  float x = x0 + (seed - 0.5) * 0.012;
   float lp = layer * 1.17;
+  float w1 = x * 1.85 * tight + t * flow * 0.88 + lp;
+  float w2 = x * 3.7 * tight - t * flow * 1.15 + lp * 0.85;
+  float w3 = x * (6.2 + tex * 6.5) + t * flow * 1.65 + seed * 5.0 + lp;
+  float w4 = x * 1.05 * tight - t * flow * 0.38;
+  float a1 = 0.16 + uBass * 0.78 + uSub * 0.2;
+  float a2 = 0.07 + uMid * 0.46;
+  float a3 = (0.025 + uHigh * 0.2) * tex;
+  float a4 = 0.05 + uSub * 0.22;
+  float amp = sin(w1) * a1 + sin(w2) * a2 + sin(w3) * a3 + sin(w4) * a4;
+  float dydx = cos(w1) * a1 * 1.85 * tight
+    + cos(w2) * a2 * 3.7 * tight
+    + cos(w3) * a3 * (6.2 + tex * 6.5)
+    + cos(w4) * a4 * 1.05 * tight;
+  return vec3(amp, dydx, 0.0);
+}
 
-  float swell = sin(x * 1.05 * tight - t * flow * 0.38) * (0.05 + uSub * 0.22);
-  float amp =
-      sin(x * 1.85 * tight + t * flow * 0.88 + lp) * (0.16 + uBass * 0.78 + uSub * 0.2)
-    + sin(x * 3.7 * tight - t * flow * 1.15 + lp * 0.85) * (0.07 + uMid * 0.46)
-    + sin(x * (6.2 + tex * 6.5) + t * flow * 1.65 + seed * 5.0 + lp) * (0.025 + uHigh * 0.2) * tex
-    + swell;
-
+void main() {
+  float x0 = aP.x;
+  float seed = aP.w;
+  float layer = aP.z;
+  float x = x0 + (1.0 - aLeaf) * (seed - 0.5) * 0.01;
+  vec3 sh = shape(x, layer, seed);
+  float amp = sh.x;
+  float dydx = sh.y;
   float ribbon = (layer - 2.0) * mix(0.072, 0.028, uTension);
-  float body = (thick - 0.5) * (0.02 + tex * 0.016);
-  float y = ribbon + amp + body;
+  float y = ribbon + amp;
 
   float px = uPointer.x / 0.82 - (uAspect > 1.2 ? 0.1 : 0.0) / 0.82;
   float dx = x - px;
-  float dy = uPointer.y - 0.04;
-  float wake = exp(-dx * dx * 5.2 - dy * dy * 2.4) * uActive;
-  y += wake * sin(dx * 14.0 - t * 6.5 + layer) * (0.07 + uRipple * 0.48);
-
-  float ring = sin(x * 7.4 * tight - t * (7.0 + flow * 3.0) + lp + thick * 2.0);
-  y += ring * uBeat * (0.04 + uElastic * 0.4) * (0.65 + 0.35 * sin(layer));
-
-  y += sin(t * 0.37 + layer) * 0.01;
+  float wake = exp(-dx * dx * 5.2 - (uPointer.y - 0.04) * (uPointer.y - 0.04) * 2.4) * uActive;
+  y += wake * sin(dx * 14.0 - uTime * 6.5 + layer) * (0.07 + uRipple * 0.48);
+  float flow = mix(0.32, 2.15, uFlow);
+  float tight = mix(0.72, 2.05, uTension);
+  y += sin(x * 7.4 * tight - uTime * (7.0 + flow * 3.0) + layer) * uBeat * (0.04 + uElastic * 0.4);
+  y += sin(uTime * 0.37 + layer) * 0.01;
   y = clamp(y, -0.78, 0.78);
 
-  float yScale = uAspect < 1.05 ? 1.55 : min(uAspect, 1.35);
+  float yScale = uAspect < 1.05 ? 1.45 : min(uAspect, 1.3);
   float shift = uAspect > 1.2 ? 0.1 : 0.0;
-  gl_Position = vec4(x * 0.82 + shift, y * yScale + 0.02, 0.0, 1.0);
+  float fade = smoothstep(1.05, 0.18, abs(x0));
 
-  float crest = smoothstep(0.02, 0.34, abs(amp));
-  float fade = smoothstep(1.05, 0.2, abs(x0));
-  fade = pow(fade, 1.15);
+  float tx = 0.82;
+  float ty = dydx * yScale;
+  float tlen = max(length(vec2(tx, ty)), 0.001);
+  tx /= tlen;
+  ty /= tlen;
 
-  float size = (2.35 + thick * 1.8 + crest * 2.1 + wake) * uDpr;
-  size *= mix(1.0, 2.15, uPass);
-  gl_PointSize = clamp(size, 1.0, uMaxPoint);
+  vLeaf = aLeaf;
+  vShade = seed;
+  vHot = clamp(abs(amp) * 1.6 + uHigh * 0.45 + wake, 0.0, 1.0);
+  vAngle = 0.0;
+  vAlpha = fade;
 
-  float alpha = fade * (0.42 + crest * 0.34);
-  alpha *= mix(1.0, 0.12, uPass);
-  vAlpha = alpha;
-  vHot = clamp(crest * 0.8 + uHigh * 0.4 + wake + uBeat * uElastic, 0.0, 1.0);
+  if (aLeaf > 0.5) {
+    float side = aP.y;
+    float nx = -ty * side;
+    float ny = tx * side;
+    gl_Position = vec4(x * 0.82 + shift + nx * 0.05, y * yScale + 0.02 + ny * 0.05, 0.0, 1.0);
+    float leafSize = (28.0 + seed * 22.0 + uMid * 6.0) * uDpr;
+    gl_PointSize = clamp(leafSize, 1.0, uMaxPoint);
+    vAngle = atan(nx, ny) + (seed - 0.5) * 0.45;
+    vAlpha = fade * 0.96;
+    vHot = 0.25 + seed * 0.75;
+  } else {
+    y += (aP.y - 0.5) * 0.016;
+    gl_Position = vec4(x * 0.82 + shift, y * yScale + 0.02, 0.0, 1.0);
+    float size = (2.4 + aP.y * 1.7 + vHot * 1.8 + wake) * uDpr;
+    size *= mix(1.0, 2.05, uPass);
+    gl_PointSize = clamp(size, 1.0, uMaxPoint);
+    vAlpha = 0.0;
+  }
 }
 `;
 
@@ -98,16 +126,46 @@ const FRAG = `
 precision mediump float;
 varying float vAlpha;
 varying float vHot;
+varying float vLeaf;
+varying float vAngle;
+varying float vShade;
+
+float inside(vec2 p, vec2 a, vec2 b, vec2 c) {
+  float s1 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+  float s2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
+  float s3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
+  return step(0.0, s1 * s2) * step(0.0, s1 * s3);
+}
 
 void main() {
-  vec2 p = gl_PointCoord * 2.0 - 1.0;
-  float r2 = dot(p, p);
+  vec2 uv = gl_PointCoord * 2.0 - 1.0;
+  if (vLeaf > 0.5) {
+    float co = cos(vAngle);
+    float si = sin(vAngle);
+    vec2 p = vec2(uv.x * co + uv.y * si, -uv.x * si + uv.y * co);
+    float mid = inside(p, vec2(0.0, 0.95), vec2(-0.2, -0.08), vec2(0.2, -0.08));
+    float left = inside(p, vec2(-0.88, 0.18), vec2(-0.02, 0.22), vec2(-0.1, -0.55));
+    float right = inside(p, vec2(0.88, 0.18), vec2(0.02, 0.22), vec2(0.1, -0.55));
+    float cover = max(mid, max(left, right));
+    if (cover < 0.5) discard;
+    float vein = smoothstep(0.05, 0.0, abs(p.x)) * step(p.y, 0.7) * step(-0.2, p.y);
+    vec3 shadow = vec3(0.02, 0.24, 0.08);
+    vec3 body = vec3(0.10, 0.52, 0.18);
+    vec3 fresh = vec3(0.55, 0.86, 0.30);
+    vec3 col = mix(shadow, body, 0.25 + 0.75 * vShade);
+    col = mix(col, fresh, smoothstep(-0.3, 0.7, p.y) * 0.65);
+    col = mix(col, vec3(0.7, 0.95, 0.5), vein * 0.85);
+    gl_FragColor = vec4(col, vAlpha);
+    return;
+  }
+  float r2 = dot(uv, uv);
   if (r2 > 1.0) discard;
-  float core = exp(-r2 * 2.55);
-  vec3 mauve = vec3(0.847, 0.533, 0.867);
-  vec3 hot = vec3(0.965, 0.78, 0.98);
-  vec3 col = mix(mauve * 0.78, mauve, 0.55 + vHot * 0.45);
-  col = mix(col, hot, smoothstep(0.8, 1.0, vHot) * 0.55 * core);
+  float core = exp(-r2 * 2.5);
+  vec3 deep = vec3(0.04, 0.24, 0.10);
+  vec3 vine = vec3(0.16, 0.74, 0.34);
+  vec3 hot = vec3(0.74, 0.96, 0.58);
+  vec3 col = mix(deep, vine, 0.5 + vHot * 0.5);
+  col = mix(col, hot, smoothstep(0.72, 1.0, vHot) * 0.4 * core);
   gl_FragColor = vec4(col, core * vAlpha);
 }
 `;
@@ -131,6 +189,7 @@ export class ParticleField {
   private buffer: WebGLBuffer;
   private loc: Record<string, WebGLUniformLocation | null> = {};
   private count = 0;
+  private silkCount = 0;
   private cols = -1;
   private thick = -1;
   private maxPoint = 64;
@@ -155,6 +214,7 @@ export class ParticleField {
     gl.attachShader(program, vs);
     gl.attachShader(program, fs);
     gl.bindAttribLocation(program, 0, "aP");
+    gl.bindAttribLocation(program, 1, "aLeaf");
     gl.linkProgram(program);
     gl.deleteShader(vs);
     gl.deleteShader(fs);
@@ -190,7 +250,9 @@ export class ParticleField {
     this.buffer = buffer;
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 20, 0);
+    gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 20, 16);
 
     const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null;
     this.maxPoint = range && range.length > 1 ? range[1]! : 64;
@@ -225,8 +287,13 @@ export class ParticleField {
     this.cols = cols;
     this.thick = thick;
     const layers = 5;
-    const count = cols * thick * layers;
-    const data = new Float32Array(count * 4);
+    const leafEvery = 16;
+    let leafN = 0;
+    for (let layer = 0; layer < layers; layer++) {
+      for (let col = 3; col < cols - 3; col += leafEvery) leafN++;
+    }
+    const silk = cols * thick * layers;
+    const data = new Float32Array((silk + leafN) * 5);
     let i = 0;
     for (let layer = 0; layer < layers; layer++) {
       for (let row = 0; row < thick; row++) {
@@ -235,13 +302,27 @@ export class ParticleField {
           data[i++] = row / (thick - 1);
           data[i++] = layer;
           data[i++] = Math.random();
+          data[i++] = 0;
         }
+      }
+    }
+    for (let layer = 0; layer < layers; layer++) {
+      let n = 0;
+      for (let col = 3; col < cols - 3; col += leafEvery) {
+        const side = (n + layer) % 2 === 0 ? -1 : 1;
+        data[i++] = (col / (cols - 1)) * 2 - 1;
+        data[i++] = side;
+        data[i++] = layer;
+        data[i++] = Math.random();
+        data[i++] = 1;
+        n++;
       }
     }
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    this.count = count;
+    this.silkCount = silk;
+    this.count = silk + leafN;
   }
 
   render(u: FieldUniforms) {
@@ -271,11 +352,14 @@ export class ParticleField {
     const pointer = this.loc.uPointer;
     if (pointer) gl.uniform2f(pointer, u.pointerX, u.pointerY);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
     const pass = this.loc.uPass;
     if (pass) gl.uniform1f(pass, 1);
-    gl.drawArrays(gl.POINTS, 0, this.count);
+    gl.drawArrays(gl.POINTS, 0, this.silkCount);
     if (pass) gl.uniform1f(pass, 0);
-    gl.drawArrays(gl.POINTS, 0, this.count);
+    gl.drawArrays(gl.POINTS, 0, this.silkCount);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArrays(gl.POINTS, this.silkCount, this.count - this.silkCount);
   }
 
   destroy() {

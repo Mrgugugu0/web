@@ -13,7 +13,7 @@ export const Route = createRootRoute({
       { title: APP_NAME },
       {
         name: "description",
-        content: "声波粒子海 — 用 #D888DD 在纯黑海面上看见音乐。",
+        content: "声波粒子海 — 绿色藤蔓在黑夜里随音乐起伏。",
       },
       { name: "theme-color", content: "#000000" },
     ],
